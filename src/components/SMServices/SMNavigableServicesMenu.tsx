@@ -11,6 +11,7 @@ import { useMenu } from '../SMMenuContext/SMMenuContext';
 import { MenuSkeleton } from '../common/SMMenuSkeleton';
 import servicesMenuConfig from '@/config/servicesMenu.json';
 import { iconMap, IconName } from '@/utils/iconMapper';
+import { activeMenuId } from '@/lib/serviceCategoryLinks';
 
 interface MenuItem {
   id: string;
@@ -181,13 +182,8 @@ export function NavigableServicesMenu() {
     if (!menuData.length) return;
 
     const routeParts = currentRoute.split('/').filter(Boolean);
-    if (routeParts[0] === 'services' && routeParts.length >= 2) {
-      const categorySlug = routeParts[1];
-
-      // Set active item
-      setActiveItem(categorySlug);
-
-      // Find and expand parents
+    const menuId = activeMenuId(currentRoute);
+    if (menuId) {
       const findParents = (items: MenuItem[], targetId: string, parents: string[] = []): string[] | null => {
         for (const item of items) {
           if (item.id === targetId) {
@@ -201,7 +197,14 @@ export function NavigableServicesMenu() {
         return null;
       };
 
-      const parents = findParents(menuData, categorySlug);
+      const serviceParents = findParents(menuData, menuId);
+      const activeId = serviceParents
+        ? menuId
+        : menuId.includes('/')
+          ? menuId.slice(0, menuId.lastIndexOf('/'))
+          : menuId;
+      setActiveItem(activeId);
+      const parents = serviceParents ?? findParents(menuData, activeId);
       if (parents && parents.length > 0) {
         setExpandedItems(new Set(parents));
       }

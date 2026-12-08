@@ -1,5 +1,31 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { servicesFromCategoryLinks } from '@/lib/serviceCategoryLinks';
+
+const serviceInclude = {
+  specialists: {
+    include: {
+      specialist: true,
+    },
+  },
+  questions: {
+    orderBy: { id: 'asc' as const },
+  },
+  feedbacks: {
+    orderBy: { date: 'desc' as const },
+  },
+};
+
+async function categoryIdsInSubtree(rootId: number): Promise<number[]> {
+  const children = await prisma.serviceCategory.findMany({
+    where: { parent_id: rootId, is_active: true },
+    select: { id: true },
+  });
+  const nested = await Promise.all(
+    children.map((child: { id: number }) => categoryIdsInSubtree(child.id))
+  );
+  return [rootId, ...nested.flat()];
+}
 
 // GET - получить категорию по slug с услугами и подкатегориями
 export async function GET(
@@ -32,22 +58,6 @@ export async function GET(
             },
           },
         },
-        services: {
-          orderBy: { title: 'asc' },
-          include: {
-            specialists: {
-              include: {
-                specialist: true,
-              },
-            },
-            questions: {
-              orderBy: { id: 'asc' },
-            },
-            feedbacks: {
-              orderBy: { date: 'desc' },
-            },
-          },
-        },
       },
     });
 
@@ -59,7 +69,18 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(category);
+    const ids = await categoryIdsInSubtree(category.id);
+    const links = await prisma.serviceCategoryLink.findMany({
+      where: { service_category_id: { in: ids } },
+      include: {
+        service: { include: serviceInclude },
+      },
+    });
+
+    return NextResponse.json({
+      ...category,
+      services: servicesFromCategoryLinks(links),
+    });
   } catch (error: any) {
     return NextResponse.json(
       {

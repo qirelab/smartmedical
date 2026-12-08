@@ -33,6 +33,7 @@ model Service {
   // Отношения
   category             Category              @relation(fields: [category_id], references: [id])
   serviceCategory      ServiceCategory?      @relation(fields: [service_category_id], references: [id])
+  categoryLinks        ServiceCategoryLink[] // Услуга может быть в нескольких разделах. service_category_id — основной.
   specialists          ServiceSpecialist[]   // M:N со специалистами
   questions            Question[]            // 1:M с вопросами
   feedbacks            Feedback[]            // 1:M с отзывами
@@ -52,6 +53,19 @@ model ServiceSpecialist {
 
   @@id([service_id, specialist_id])
   @@map("service_specialists")
+}
+
+// Услуга в нескольких разделах. Строка service_category_id на услуге остаётся основным разделом.
+model ServiceCategoryLink {
+  service_id          Int
+  service_category_id Int
+
+  service         Service         @relation(fields: [service_id], references: [id], onDelete: Cascade)
+  serviceCategory ServiceCategory @relation(fields: [service_category_id], references: [id], onDelete: Cascade)
+
+  @@id([service_id, service_category_id])
+  @@index([service_category_id])
+  @@map("service_category_links")
 }
 
 model Category {
@@ -76,14 +90,16 @@ model ServiceCategory {
   parent_id   Int?               // ID родительской категории (null для корневых)
   order       Int                @default(0) // Порядок сортировки
   is_active   Boolean            @default(true) // Активна ли категория
+  specialist_keywords String[]       @default([]) // Слова в специализации врача: «стоматолог», «гинеколог»
   created_at  DateTime           @default(now())
   updated_at  DateTime           @updatedAt
 
   // Самоссылка для древовидной структуры
   parent      ServiceCategory?   @relation("ServiceCategoryTree", fields: [parent_id], references: [id], onDelete: Cascade)
   children    ServiceCategory[]  @relation("ServiceCategoryTree")
-  services    Service[]          // Услуги в этой категории
-  specialists Specialist[]       // Специалисты в этой категории
+  services     Service[]             // Услуги, для которых раздел основной (service_category_id)
+  serviceLinks ServiceCategoryLink[] // Все услуги раздела, включая привязанные не как основные
+  specialists  Specialist[]          // Специалисты в этой категории
 
   @@map("service_categories")
   @@index([parent_id])

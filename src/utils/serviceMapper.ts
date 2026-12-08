@@ -1,4 +1,5 @@
 import { ServiceData } from '@/data/SMServicesData/SMServicesData';
+import { sectionLabel } from '@/lib/serviceCategoryLinks';
 
 export interface ServiceFromDB {
   id: number;
@@ -20,6 +21,14 @@ export interface ServiceFromDB {
     name: string;
     slug: string;
   };
+  serviceCategory?: {
+    name: string;
+    slug: string;
+  } | null;
+  viewedSection?: {
+    name: string;
+    slug: string;
+  } | null;
   specialists: Array<{
     id: number;
     name: string;
@@ -106,16 +115,18 @@ export function mapServiceFromDBToServiceData(service: ServiceFromDB): ServiceDa
     category: specialist.category,
   }));
 
+  const section = sectionLabel(service);
+
   return {
     title: service.title,
-    category: service.category.name,
+    category: section.name,
     description: service.subtitle,
     image: service.image_url,
     price,
     videoUrl: service.video_url || undefined,
     breadcrumbs: [
       { label: 'Услуги', path: '/' },
-      { label: service.category.name, path: `/services/${service.category.slug}` },
+      { label: section.name, path: `/services/${section.slug}` },
       { label: service.title },
     ],
     fullDescription: service.description,

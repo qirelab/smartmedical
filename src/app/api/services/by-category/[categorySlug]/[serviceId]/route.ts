@@ -1,6 +1,52 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getServiceTitleByServiceId, getServiceKeywords } from '@/utils/serviceMapping';
+import {
+  doctorsMatchingKeywords,
+  keywordsForService,
+  mergeDoctors,
+  serviceLookupOr,
+} from '@/lib/serviceCategoryLinks';
+
+async function withMatchedDoctors<T extends { id: number; service_category_id?: number | null; specialists?: { id: number }[] }>(
+  service: T
+): Promise<T> {
+  const [links, categories, doctors] = await Promise.all([
+    prisma.serviceCategoryLink.findMany({
+      where: { service_id: service.id },
+      select: { service_category_id: true },
+    }),
+    prisma.serviceCategory.findMany({
+      select: { id: true, parent_id: true, specialist_keywords: true },
+    }),
+    prisma.specialist.findMany({
+      include: { category: true },
+    }),
+  ]);
+  const categoryIds = [
+    ...links.map((link: { service_category_id: number }) => link.service_category_id),
+    ...(service.service_category_id ? [service.service_category_id] : []),
+  ];
+  const keywords = keywordsForService(
+    categoryIds,
+    new Map(categories.map((category: { id: number; parent_id: number | null; specialist_keywords: string[] }) => [
+      category.id,
+      { parent_id: category.parent_id, specialist_keywords: category.specialist_keywords },
+    ]))
+  );
+  return {
+    ...service,
+    specialists: mergeDoctors(service.specialists ?? [], doctorsMatchingKeywords(doctors, keywords)),
+  };
+}
+
+function withViewedSection<T extends object>(
+  service: T,
+  section: { name: string; slug: string } | null
+) {
+  if (!section) return service;
+  return { ...service, viewedSection: { name: section.name, slug: section.slug } };
+}
 
 export async function GET(
   request: Request,
@@ -20,15 +66,18 @@ export async function GET(
       where: { slug: categorySlug },
     });
 
+    const viewedSection = serviceCategory
+      ? { name: serviceCategory.name, slug: serviceCategory.slug }
+      : category
+        ? { name: category.name, slug: category.slug }
+        : null;
+
     if (!serviceCategory && !category) {
       return NextResponse.json(
         { error: 'Category not found' },
         { status: 404 }
       );
     }
-
-    // Определяем какой category_id использовать для поиска услуг
-    const categoryIdForSearch = serviceCategory ? serviceCategory.id : category?.id;
 
     // Пытаемся определить, является ли serviceId числом (id) или строкой (название)
     const serviceIdNumber = parseInt(serviceId);
@@ -39,13 +88,14 @@ export async function GET(
     if (isNumericId) {
       // Если serviceId - число, ищем по id
       // Ищем либо по category_id (старая структура) либо по service_category_id (новая структура)
-      service = await prisma.service.findFirst({
+      const lookupOr = serviceLookupOr({
+        legacyCategoryId: category?.id,
+        serviceCategoryId: serviceCategory?.id,
+      });
+      service = lookupOr.length === 0 ? null : await prisma.service.findFirst({
         where: {
           id: serviceIdNumber,
-          OR: [
-            { category_id: category?.id },
-            { service_category_id: serviceCategory?.id },
-          ].filter(condition => Object.values(condition)[0] !== undefined),
+          OR: lookupOr,
         },
         include: {
           category: true,
@@ -80,12 +130,13 @@ export async function GET(
       const serviceTitle = getServiceTitleByServiceId(categorySlug, serviceId);
 
       // Получаем все услуги категории
-      const servicesRaw = await prisma.service.findMany({
+      const lookupOr = serviceLookupOr({
+        legacyCategoryId: category?.id,
+        serviceCategoryId: serviceCategory?.id,
+      });
+      const servicesRaw = lookupOr.length === 0 ? [] : await prisma.service.findMany({
         where: {
-          OR: [
-            { category_id: category?.id },
-            { service_category_id: serviceCategory?.id },
-          ].filter(condition => Object.values(condition)[0] !== undefined),
+          OR: lookupOr,
         },
         include: {
           category: true,
@@ -122,7 +173,7 @@ export async function GET(
         
         // Если найдено через маппинг, сразу возвращаем результат
         if (service) {
-          return NextResponse.json(service);
+          return NextResponse.json(withViewedSection(await withMatchedDoctors(service), viewedSection));
         }
       }
 
@@ -232,7 +283,7 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(service);
+    return NextResponse.json(withViewedSection(await withMatchedDoctors(service), viewedSection));
   } catch (error) {
     return NextResponse.json(
       { error: 'Failed to fetch service' },

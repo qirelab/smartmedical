@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { menuServiceItems, servicesFromCategoryLinks } from './serviceCategoryLinks';
 
 interface ServiceCategory {
   id: number;
@@ -89,8 +90,9 @@ function buildMenuWithServices(categories: ServiceCategory[]): MenuItem[] {
     const children: MenuItem[] = [];
 
     // Сначала добавляем услуги, привязанные напрямую к категории
-    if (category.services && category.services.length > 0) {
-      const serviceItems = category.services.map((service) => ({
+    const visibleServices = menuServiceItems(category);
+    if (visibleServices.length > 0) {
+      const serviceItems = visibleServices.map((service) => ({
         id: `${category.slug}/${service.id}`,
         title: service.title,
       }));
@@ -125,15 +127,16 @@ async function loadCategoryTreeWithServices(parentId: number | null): Promise<Se
       { name: 'asc' },
     ],
     include: {
-      services: {
-        orderBy: [
-          { title: 'asc' },
-        ],
-        select: {
-          id: true,
-          title: true,
-          subtitle: true,
-          service_category_id: true,
+      serviceLinks: {
+        include: {
+          service: {
+            select: {
+              id: true,
+              title: true,
+              subtitle: true,
+              service_category_id: true,
+            },
+          },
         },
       },
     },
@@ -145,6 +148,7 @@ async function loadCategoryTreeWithServices(parentId: number | null): Promise<Se
       const children = await loadCategoryTreeWithServices(cat.id);
       return {
         ...cat,
+        services: servicesFromCategoryLinks(cat.serviceLinks ?? []),
         children: children.length > 0 ? children : undefined,
       };
     })
