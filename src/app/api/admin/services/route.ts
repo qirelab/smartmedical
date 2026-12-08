@@ -1,6 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getToken } from 'next-auth/jwt';
+import { attachCategorySelection, resolveServiceCategoryIds } from '@/lib/serviceCategoryLinks';
+
+const categoryLinkInclude = {
+  categoryLinks: {
+    include: {
+      serviceCategory: {
+        select: { id: true, name: true, slug: true },
+      },
+    },
+  },
+} as const;
 
 // Middleware для проверки админа
 async function checkAdmin(request: NextRequest) {
@@ -47,6 +58,7 @@ export async function GET(request: NextRequest) {
             { title: { contains: search, mode: 'insensitive' as const } },
             { subtitle: { contains: search, mode: 'insensitive' as const } },
             { serviceCategory: { name: { contains: search, mode: 'insensitive' as const } } },
+            { categoryLinks: { some: { serviceCategory: { name: { contains: search, mode: 'insensitive' as const } } } } },
           ],
         }
       : {};
@@ -62,6 +74,7 @@ export async function GET(request: NextRequest) {
       include: {
         category: true,
         serviceCategory: true,
+        ...categoryLinkInclude,
         specialists: {
           include: {
             specialist: true,
@@ -76,7 +89,7 @@ export async function GET(request: NextRequest) {
     });
 
     // Transform data to match expected format
-    const transformedServices = services.map((service: (typeof services)[number]) => ({
+    const transformedServices = services.map((service: (typeof services)[number]) => attachCategorySelection({
       ...service,
       specialists: service.specialists.map((ss: (typeof service.specialists)[number]) => ss.specialist),
     }));
@@ -115,10 +128,13 @@ export async function POST(request: NextRequest) {
       image_url_3,
       image_url_4,
       service_category_id,
+      service_category_ids,
     } = body;
 
+    const categoryIds = resolveServiceCategoryIds({ service_category_id, service_category_ids });
+
     // Валидация обязательных полей
-    if (!title || !subtitle || !price || !service_category_id || !specialist_ids || specialist_ids.length === 0) {
+    if (!title || !subtitle || !price || categoryIds.length === 0 || !specialist_ids || specialist_ids.length === 0) {
       return NextResponse.json(
         { error: 'Название, подзаголовок, цена, категория и хотя бы один специалист обязательны' },
         { status: 400 }
@@ -149,7 +165,10 @@ export async function POST(request: NextRequest) {
         questions_id: 1,
         reviews_id: 1,
         category_id: firstCategory.id, // Используем первую категорию для совместимости
-        service_category_id: parseInt(service_category_id),
+        service_category_id: categoryIds[0],
+        categoryLinks: {
+          create: categoryIds.map((id) => ({ service_category_id: id })),
+        },
         specialists: {
           create: specialist_ids.map((id: string) => ({
             specialist_id: parseInt(id),
@@ -159,6 +178,7 @@ export async function POST(request: NextRequest) {
       include: {
         category: true,
         serviceCategory: true,
+        ...categoryLinkInclude,
         specialists: {
           include: {
             specialist: true,
@@ -168,10 +188,10 @@ export async function POST(request: NextRequest) {
     });
 
     // Transform data to match expected format
-    const transformedService = {
+    const transformedService = attachCategorySelection({
       ...service,
       specialists: service.specialists.map((ss: (typeof service.specialists)[number]) => ss.specialist),
-    };
+    });
 
     return NextResponse.json(transformedService, { status: 201 });
   } catch (error) {

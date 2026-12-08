@@ -1,10 +1,12 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { FolderTree, Loader2, ChevronRight, ChevronDown } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import { AdminMenu } from '@/components/SMAdmin/SMAdminMenu';
+import { adminGuidePath } from '@/lib/adminGuide';
 import {
   AdminSection,
   EmptyState,
@@ -36,6 +38,7 @@ interface ServiceCategory {
   parent_id: number | null;
   order: number;
   is_active: boolean;
+  specialist_keywords?: string[];
   children?: ServiceCategory[];
   parent?: {
     id: number;
@@ -80,6 +83,10 @@ export default function AdminServiceCategoriesPage() {
   const [editingCategory, setEditingCategory] = useState<ServiceCategory | null>(null);
   const [formLoading, setFormLoading] = useState(false);
   const [orderWarning, setOrderWarning] = useState<string>('');
+  const [linkedServices, setLinkedServices] = useState<{ id: number; title: string }[]>([]);
+  const [linksReady, setLinksReady] = useState(false);
+  const [serviceCatalog, setServiceCatalog] = useState<{ id: number; title: string }[]>([]);
+  const [pickedServiceId, setPickedServiceId] = useState('');
   const [formData, setFormData] = useState({
     name: '',
     slug: '',
@@ -88,6 +95,7 @@ export default function AdminServiceCategoriesPage() {
     parent_id: '',
     order: '0',
     is_active: true,
+    specialist_keywords: '',
   });
 
   // Check admin role
@@ -203,10 +211,19 @@ export default function AdminServiceCategoriesPage() {
           ...formData,
           parent_id: formData.parent_id ? parseInt(formData.parent_id) : null,
           order: parseInt(formData.order),
+          ...(editingCategory && linksReady
+            ? { service_ids: linkedServices.map((service) => service.id) }
+            : {}),
         }),
       });
 
       if (res.ok) {
+        const createdParentId = !editingCategory && formData.parent_id
+          ? parseInt(formData.parent_id)
+          : null;
+        if (createdParentId) {
+          setExpandedCategories((prev) => new Set(prev).add(createdParentId));
+        }
         await loadData();
         resetForm();
         success(editingCategory ? 'Категория обновлена' : 'Категория создана');
@@ -259,11 +276,40 @@ export default function AdminServiceCategoriesPage() {
       parent_id: category.parent_id?.toString() || '',
       order: category.order.toString(),
       is_active: category.is_active,
+      specialist_keywords: (category.specialist_keywords ?? []).join(', '),
     };
     setFormData(formDataToSet);
-    // Сбрасываем предупреждение при редактировании
     setOrderWarning('');
+    setLinkedServices([]);
+    setLinksReady(false);
+    setPickedServiceId('');
     setIsModalOpen(true);
+    void loadCategoryServices(category.id);
+  };
+
+  const loadCategoryServices = async (categoryId: number) => {
+    try {
+      const [categoryRes, catalogRes] = await Promise.all([
+        fetch(`/api/admin/service-categories/${categoryId}`),
+        fetch('/api/admin/services?limit=500&page=1'),
+      ]);
+      if (categoryRes.ok) {
+        const data = await categoryRes.json();
+        setLinkedServices(data.linkedServices ?? []);
+        setLinksReady(true);
+      }
+      if (catalogRes.ok) {
+        const data = await catalogRes.json();
+        setServiceCatalog(
+          (data.data ?? []).map((service: { id: number; title: string }) => ({
+            id: service.id,
+            title: service.title,
+          }))
+        );
+      }
+    } catch {
+      showError('Не удалось загрузить услуги раздела');
+    }
   };
 
   // Проверка занятости порядка сортировки
@@ -299,14 +345,38 @@ export default function AdminServiceCategoriesPage() {
       parent_id: '',
       order: '0',
       is_active: true,
+      specialist_keywords: '',
     });
     setEditingCategory(null);
     setOrderWarning('');
+    setLinkedServices([]);
+    setLinksReady(false);
+    setPickedServiceId('');
     setIsModalOpen(false);
   };
 
   const handleAdd = () => {
     resetForm();
+    setIsModalOpen(true);
+  };
+
+  const handleAddChild = (parent: ServiceCategory) => {
+    const nextOrder = (parent.children ?? []).reduce(
+      (max, child) => Math.max(max, child.order),
+      -1
+    ) + 1;
+    setEditingCategory(null);
+    setOrderWarning('');
+    setFormData({
+      name: '',
+      slug: '',
+      icon: '',
+      description: '',
+      parent_id: parent.id.toString(),
+      order: String(nextOrder),
+      is_active: true,
+      specialist_keywords: '',
+    });
     setIsModalOpen(true);
   };
 
@@ -422,6 +492,7 @@ export default function AdminServiceCategoriesPage() {
               {/* Actions */}
               <div className="flex items-center justify-end pt-3 border-t border-gray-200 pl-14">
                 <CardActions
+                  onAdd={() => handleAddChild(category)}
                   onEdit={() => handleEdit(category)}
                   onDelete={() => handleDelete(category.id, category.name)}
                 />
@@ -470,6 +541,7 @@ export default function AdminServiceCategoriesPage() {
             loading={loading}
             onAdd={handleAdd}
             addButtonText="Добавить категорию"
+            guideHref={adminGuidePath('kategorii')}
             searchValue={searchValue}
             onSearchChange={setSearchValue}
           >
@@ -512,7 +584,7 @@ export default function AdminServiceCategoriesPage() {
           <FormModal
             isOpen={isModalOpen}
             onClose={resetForm}
-            title={editingCategory ? 'Редактирование категории' : 'Новая категория'}
+            title={editingCategory ? 'Редактирование категории' : formData.parent_id ? 'Новая подкатегория' : 'Новая категория'}
             onSubmit={handleSave}
             loading={formLoading}
             disabled={!formData.name || !formData.slug}
@@ -637,6 +709,76 @@ export default function AdminServiceCategoriesPage() {
                 <p className="text-xs text-gray-500 mt-1">
                   Выберите родительскую категорию для создания подкатегории
                 </p>
+              </FormField>
+
+              {editingCategory && (
+                <FormField label="Услуги в этом разделе">
+                  <div className="space-y-3">
+                    <div className="flex gap-2">
+                      <FormSelect
+                        value={pickedServiceId}
+                        onChange={(e) => setPickedServiceId(e.target.value)}
+                      >
+                        <option value="">Выберите существующую услугу</option>
+                        {serviceCatalog
+                          .filter((service) => !linkedServices.some((linked) => linked.id === service.id))
+                          .map((service) => (
+                            <option key={service.id} value={service.id}>
+                              {service.title}
+                            </option>
+                          ))}
+                      </FormSelect>
+                      <button
+                        type="button"
+                        disabled={!pickedServiceId}
+                        onClick={() => {
+                          const service = serviceCatalog.find((item) => item.id === parseInt(pickedServiceId, 10));
+                          if (!service) return;
+                          setLinkedServices((prev) => [...prev, service].sort((a, b) => a.title.localeCompare(b.title, 'ru')));
+                          setPickedServiceId('');
+                        }}
+                        className="shrink-0 rounded-xl bg-[#18A36C] px-3 text-sm text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        Добавить
+                      </button>
+                    </div>
+                    {linkedServices.length === 0 ? (
+                      <p className="text-xs text-gray-500">Пока ни одной. Поле необязательное, новую услугу отсюда создать нельзя.</p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {linkedServices.map((service) => (
+                          <li key={service.id} className="flex items-center justify-between gap-3 rounded-lg border border-gray-100 px-3 py-2">
+                            <span className="text-sm text-gray-800">{service.title}</span>
+                            <span className="flex items-center gap-3 shrink-0">
+                              <Link href={`/admin/services?edit=${service.id}`} className="text-xs text-[#18A36C] hover:underline">
+                                Открыть карточку
+                              </Link>
+                              <button
+                                type="button"
+                                onClick={() => setLinkedServices((prev) => prev.filter((item) => item.id !== service.id))}
+                                className="text-xs text-gray-500 hover:text-red-500 cursor-pointer"
+                              >
+                                Убрать
+                              </button>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="text-xs text-gray-500">
+                      Запишется вместе с кнопкой «Сохранить». Услуга останется и в других разделах. «Убрать» только отвязывает её от этого раздела.
+                    </p>
+                  </div>
+                </FormField>
+              )}
+
+              <FormField label="Слова специализации врачей">
+                <FormInput
+                  type="text"
+                  value={formData.specialist_keywords}
+                  onChange={(e) => setFormData({ ...formData, specialist_keywords: e.target.value })}
+                  placeholder="стоматолог, гинеколог"
+                />
               </FormField>
 
               <FormField label="Описание">

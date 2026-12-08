@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { usePathname } from 'next/navigation';
-import { Shield, Users, ChevronRight, Home, FileText, Handshake, Briefcase, HelpCircle, MessageSquare, ShoppingBag, Phone, Mail, UserCog, MessagesSquare, FolderTree } from 'lucide-react';
+import { Shield, Users, ChevronRight, Home, FileText, Handshake, Briefcase, HelpCircle, MessageSquare, ShoppingBag, Phone, Mail, UserCog, MessagesSquare, FolderTree, BookOpen } from 'lucide-react';
 import { Button } from '../common/SMButton/SMButton';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetTrigger } from '../common/SMSheet/SMSheet';
 import { useUnreadCountsContext } from '@/contexts/UnreadCountsContext';
@@ -18,6 +18,12 @@ interface MenuItem {
 }
 
 const allMenuItems: MenuItem[] = [
+  {
+    id: 'guide',
+    title: 'Справка',
+    icon: <BookOpen className="w-4 h-4" />,
+    href: '/admin/guide',
+  },
   {
     id: 'chat',
     title: 'Чат',

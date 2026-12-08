@@ -1,9 +1,11 @@
 'use client';
 
 import { ReactNode, useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { LucideIcon, Plus, Search, Loader2, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
+import { LucideIcon, Plus, Search, Loader2, Calendar, ChevronLeft, ChevronRight, BookOpen } from 'lucide-react';
 import { Button } from '../common/SMButton/SMButton';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../common/SMTooltip/SMTooltip';
 import { AdminGridSkeleton } from './SMAdminSkeleton';
 
 interface AdminSectionProps {
@@ -17,6 +19,7 @@ interface AdminSectionProps {
   children: ReactNode;
   addButtonText?: string;
   loadingSkeleton?: ReactNode;
+  guideHref?: string;
 }
 
 export function AdminSection({
@@ -30,6 +33,7 @@ export function AdminSection({
   children,
   addButtonText = 'Добавить',
   loadingSkeleton,
+  guideHref,
 }: AdminSectionProps) {
   return (
     <motion.div
@@ -78,6 +82,20 @@ export function AdminSection({
                 <span className="hidden sm:inline">{addButtonText}</span>
                 <span className="sm:hidden">Добавить</span>
               </Button>
+            )}
+            {guideHref && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    href={guideHref}
+                    aria-label="Перейти в справку"
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-[#18A36C] to-[#15905f] text-white shadow-lg shadow-[#18A36C]/20 transition-all hover:from-[#15905f] hover:to-[#128a54] hover:shadow-xl hover:shadow-[#18A36C]/30 cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Перейти в справку</TooltipContent>
+              </Tooltip>
             )}
           </div>
         </div>
@@ -151,11 +169,24 @@ export function ItemCard({ children, onClick }: ItemCardProps) {
 interface CardActionsProps {
   onEdit: () => void;
   onDelete: () => void;
+  onAdd?: () => void;
 }
 
-export function CardActions({ onEdit, onDelete }: CardActionsProps) {
+export function CardActions({ onEdit, onDelete, onAdd }: CardActionsProps) {
   return (
     <div className="flex items-center gap-2">
+      {onAdd && (
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onAdd();
+          }}
+          className="p-2 text-gray-400 hover:text-[#18A36C] hover:bg-[#18A36C]/10 rounded-lg transition-all duration-200 transform hover:scale-110 active:scale-95 cursor-pointer"
+          title="Добавить подкатегорию"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+      )}
       <button
         onClick={(e) => {
           e.stopPropagation();

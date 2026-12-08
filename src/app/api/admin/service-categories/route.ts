@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth-options';
+import { parseKeywordList } from '@/lib/serviceCategoryLinks';
 
 // GET - получить все категории с иерархией
 export async function GET() {
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { name, slug, icon, description, parent_id, order } = body;
+    const { name, slug, icon, description, parent_id, order, specialist_keywords } = body;
 
     // Проверяем уникальность slug
     // @ts-ignore - ServiceCategory будет доступна после npx prisma generate
@@ -101,6 +102,7 @@ export async function POST(request: Request) {
         description: description || null,
         parent_id: parent_id || null,
         order: order || 0,
+        specialist_keywords: parseKeywordList(specialist_keywords),
       },
       include: {
         children: true,

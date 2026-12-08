@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSession } from 'next-auth/react';
 import { AnimatePresence } from 'framer-motion';
 import { ShoppingBag, Loader2 } from 'lucide-react';
@@ -9,6 +9,7 @@ import { ImageUploader } from '@/components/ImageUploader';
 import { MultiImageUploader } from '@/components/ImageUploader/MultiImageUploader';
 import { AdminMenu } from '@/components/SMAdmin/SMAdminMenu';
 import { useServerPagination } from '@/hooks/useServerPagination';
+import { adminGuidePath } from '@/lib/adminGuide';
 import {
   AdminSection,
   EmptyState,
@@ -30,6 +31,7 @@ import { ImageWithFallback } from '@/components/SMImage/ImageWithFallback';
 import { ConfirmDialog } from '@/components/SMAdmin/SMConfirmDialog';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
 import { CategoryListSelector } from '@/components/common/SMCategoryListSelector/SMCategoryListSelector';
+import { keywordsForService, splitDoctorsByKeywords, KeywordCategory } from '@/lib/serviceCategoryLinks';
 
 interface Service {
   id: number;
@@ -55,6 +57,12 @@ interface Service {
     name: string;
     slug: string;
   };
+  service_category_ids?: number[];
+  serviceCategories?: {
+    id: number;
+    name: string;
+    slug: string;
+  }[];
   specialists: {
     id: number;
     name: string;
@@ -64,6 +72,7 @@ interface Service {
 interface Specialist {
   id: number;
   name: string;
+  specialization?: string;
 }
 
 interface ServiceCategory {
@@ -71,6 +80,7 @@ interface ServiceCategory {
   name: string;
   slug: string;
   parent_id: number | null;
+  specialist_keywords?: string[];
   children?: ServiceCategory[];
 }
 
@@ -111,6 +121,7 @@ export default function AdminServicesPage() {
     image_url_4: '',
     specialist_ids: [] as string[],
     service_category_id: '',
+    service_category_ids: [] as string[],
   });
 
   // Check admin role
@@ -200,6 +211,28 @@ export default function AdminServicesPage() {
     return flatten(serviceCategories);
   }, [serviceCategories]);
 
+  const doctorGroups = useMemo(() => {
+    const map = new Map<number, KeywordCategory>();
+    const walk = (cats: ServiceCategory[]) => {
+      for (const cat of cats) {
+        map.set(cat.id, {
+          parent_id: cat.parent_id,
+          specialist_keywords: cat.specialist_keywords ?? [],
+        });
+        if (cat.children) walk(cat.children);
+      }
+    };
+    walk(serviceCategories);
+    const ids = formData.service_category_ids
+      .map((id) => parseInt(id, 10))
+      .filter((id) => Number.isInteger(id) && id > 0);
+    const keywords = keywordsForService(ids, map);
+    return splitDoctorsByKeywords(
+      specialists.map((doctor) => ({ ...doctor, specialization: doctor.specialization ?? '' })),
+      keywords
+    );
+  }, [serviceCategories, formData.service_category_ids, specialists]);
+
   // Form handlers
   const resetForm = () => {
     setFormData({
@@ -215,6 +248,7 @@ export default function AdminServicesPage() {
       image_url_4: '',
       specialist_ids: [],
       service_category_id: '',
+      service_category_ids: [],
     });
     setEditingService(null);
     setIsModalOpen(false);
@@ -224,6 +258,23 @@ export default function AdminServicesPage() {
     resetForm();
     setIsModalOpen(true);
   };
+
+  const openedFromQuery = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!sessionVerified || !hasAdminRole) return;
+    const raw = new URLSearchParams(window.location.search).get('edit');
+    const id = raw ? parseInt(raw, 10) : NaN;
+    if (!Number.isInteger(id) || id <= 0 || openedFromQuery.current === id) return;
+    openedFromQuery.current = id;
+    fetch(`/api/admin/services/${id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((service: Service | null) => {
+        if (service) handleEdit(service);
+        window.history.replaceState(null, '', '/admin/services');
+      })
+      .catch(() => undefined);
+  }, [sessionVerified, hasAdminRole]);
 
   const handleEdit = (service: Service) => {
     setEditingService(service);
@@ -239,7 +290,13 @@ export default function AdminServicesPage() {
       image_url_3: service.image_url_3,
       image_url_4: service.image_url_4 || '',
       specialist_ids: service.specialists.map(s => s.id.toString()),
-      service_category_id: service.service_category_id?.toString() || '',
+      service_category_ids: (service.service_category_ids?.length
+        ? service.service_category_ids
+        : service.service_category_id
+          ? [service.service_category_id]
+          : []
+      ).map((id) => id.toString()),
+      service_category_id: (service.service_category_ids?.[0] ?? service.service_category_id)?.toString() || '',
     });
     setIsModalOpen(true);
   };
@@ -332,6 +389,7 @@ export default function AdminServicesPage() {
             onSearchChange={setSearchQuery}
             onAdd={handleAdd}
             addButtonText="Добавить услугу"
+            guideHref={adminGuidePath('uslugi')}
           >
             {services.length === 0 ? (
               <EmptyState
@@ -364,9 +422,14 @@ export default function AdminServicesPage() {
 
                       {/* Tags */}
                       <div className="flex items-center gap-2 mt-3 flex-wrap">
-                        {service.serviceCategory && (
-                          <Badge variant="primary">{service.serviceCategory.name}</Badge>
-                        )}
+                        {(service.serviceCategories?.length
+                          ? service.serviceCategories
+                          : service.serviceCategory
+                            ? [service.serviceCategory]
+                            : []
+                        ).map((category) => (
+                          <Badge key={category.id} variant="primary">{category.name}</Badge>
+                        ))}
                         <Badge variant="success">{service.price} BYN</Badge>
                       </div>
 
@@ -411,7 +474,7 @@ export default function AdminServicesPage() {
             title={editingService ? 'Редактирование услуги' : 'Новая услуга'}
             onSubmit={handleSave}
             loading={formLoading}
-            disabled={!formData.title || !formData.subtitle || !formData.price || !formData.service_category_id || (specialists.length > 0 && formData.specialist_ids.length === 0)}
+            disabled={!formData.title || !formData.subtitle || !formData.price || formData.service_category_ids.length === 0}
           >
             <div className="space-y-6">
               {/* Basic Info */}
@@ -444,42 +507,57 @@ export default function AdminServicesPage() {
                 />
               </FormField>
 
-              <FormField label="Категория услуги" required>
+              <FormField label="Разделы услуги" required>
                 <CategoryListSelector
                   categories={flattenedServiceCategories}
-                  value={formData.service_category_id}
-                  onChange={(value) => setFormData({ ...formData, service_category_id: value })}
-                  placeholder="Выберите категорию"
+                  multiple
+                  values={formData.service_category_ids}
+                  onChangeValues={(ids) => setFormData({
+                    ...formData,
+                    service_category_ids: ids,
+                    service_category_id: ids[0] ?? '',
+                  })}
+                  placeholder="Отметьте разделы"
                 />
               </FormField>
 
               <div className="grid grid-cols-1 gap-4">
-                <FormField label="Специалисты" required={specialists.length > 0}>
-                  <div className="space-y-2 max-h-48 overflow-y-auto border border-gray-200 rounded-xl p-3 bg-gray-50">
+                <FormField label="Специалисты">
+                  <div className="space-y-3 max-h-64 overflow-y-auto border border-gray-200 rounded-xl p-3 bg-gray-50">
                     {specialists.length > 0 ? (
-                      specialists.map((spec) => (
-                        <label key={spec.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 p-2 rounded-lg transition-colors">
-                          <input
-                            type="checkbox"
-                            checked={formData.specialist_ids.includes(spec.id.toString())}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setFormData({
-                                  ...formData,
-                                  specialist_ids: [...formData.specialist_ids, spec.id.toString()]
-                                });
-                              } else {
-                                setFormData({
-                                  ...formData,
-                                  specialist_ids: formData.specialist_ids.filter(id => id !== spec.id.toString())
-                                });
-                              }
-                            }}
-                            className="w-4 h-4 text-[#18A36C] border-gray-300 rounded focus:ring-[#18A36C]"
-                          />
-                          <span className="text-sm text-gray-700">{spec.name}</span>
-                        </label>
-                      ))
+                      <>
+                        {([
+                          ['Подходящие по разделу', doctorGroups.matching],
+                          ['Остальные', doctorGroups.rest],
+                        ] as const).map(([title, group]) => group.length === 0 ? null : (
+                          <div key={title}>
+                            <p className="text-xs text-gray-500 mb-1">{title}</p>
+                            {group.map((spec) => (
+                              <label key={spec.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 p-2 rounded-lg transition-colors">
+                                <input
+                                  type="checkbox"
+                                  checked={formData.specialist_ids.includes(spec.id.toString())}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setFormData({
+                                        ...formData,
+                                        specialist_ids: [...formData.specialist_ids, spec.id.toString()]
+                                      });
+                                    } else {
+                                      setFormData({
+                                        ...formData,
+                                        specialist_ids: formData.specialist_ids.filter(id => id !== spec.id.toString())
+                                      });
+                                    }
+                                  }}
+                                  className="w-4 h-4 text-[#18A36C] border-gray-300 rounded focus:ring-[#18A36C]"
+                                />
+                                <span className="text-sm text-gray-700">{spec.name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        ))}
+                      </>
                     ) : (
                       <div className="flex flex-col items-center justify-center py-8 text-center">
                         <div className="w-12 h-12 bg-gray-200 rounded-full flex items-center justify-center mb-3">

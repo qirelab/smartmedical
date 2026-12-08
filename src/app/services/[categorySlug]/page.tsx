@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Card } from '@/components/common/SMCard/SMCard';
 import { iconMap, IconName } from '@/utils/iconMapper';
 import { NavigableServicesMenu } from '@/components/SMServices/SMNavigableServicesMenu';
+import { mapMenuTree, shouldRedirectToOnlyService } from '@/lib/serviceCategoryLinks';
 
 // Skeleton components
 function CategoryCardSkeleton() {
@@ -115,28 +116,10 @@ export default function CategoryPage() {
           return;
         }
 
-        // Трансформируем в нужный формат
-        const transformedCategory: ServiceCategory = {
-          id: foundCategory.id,
-          name: foundCategory.title,
-          slug: foundCategory.id,
-          icon: foundCategory.icon || null,
-          description: foundCategory.description || null,
-          children: foundCategory.children?.map(child => ({
-            id: child.id,
-            name: child.title,
-            slug: child.id,
-            icon: child.icon || null,
-            description: child.description || null,
-            children: child.children?.map(subChild => ({
-              id: subChild.id,
-              name: subChild.title,
-              slug: subChild.id,
-              icon: subChild.icon || null,
-              description: subChild.description || null,
-            }))
-          }))
-        };
+        const transformedCategory: ServiceCategory = mapMenuTree(foundCategory);
+        const childCategoryCount = (foundCategory.children ?? []).filter(
+          (child) => !child.id.includes('/')
+        ).length;
 
         // Загружаем услуги из БД для этой категории
         let loadedServices: Service[] = [];
@@ -152,8 +135,8 @@ export default function CategoryPage() {
           console.error('Error loading services:', error);
         }
 
-        // Если есть ровно одна услуга - редиректим сразу на неё
-        if (loadedServices.length === 1) {
+        // Лист с одной услугой открывает описание. Раздел с детьми остаётся страницей раздела.
+        if (shouldRedirectToOnlyService(loadedServices.length, childCategoryCount)) {
           router.push(`/services/${categorySlug}/${loadedServices[0].id}`);
           return;
         }

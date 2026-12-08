@@ -1,6 +1,7 @@
 'use client';
 
 import { ChevronRight, Circle, CheckCircle2 } from 'lucide-react';
+import { toggleCategoryId } from '@/lib/serviceCategoryLinks';
 
 export interface CategoryOption {
   id: number;
@@ -12,8 +13,11 @@ export interface CategoryOption {
 
 interface CategoryListSelectorProps {
   categories: CategoryOption[];
-  value: string | number;
-  onChange: (value: string) => void;
+  value?: string | number;
+  onChange?: (value: string) => void;
+  multiple?: boolean;
+  values?: string[];
+  onChangeValues?: (values: string[]) => void;
   placeholder?: string;
   maxHeight?: string;
   showHeader?: boolean;
@@ -24,12 +28,21 @@ export function CategoryListSelector({
   categories,
   value,
   onChange,
+  multiple = false,
+  values = [],
+  onChangeValues,
   placeholder = 'Выберите категорию',
   maxHeight = '320px',
   showHeader = true,
   showFooter = true
 }: CategoryListSelectorProps) {
-  const selectedId = value ? parseInt(value.toString()) : null;
+  const selectedIds = multiple
+    ? values.map((item) => parseInt(item, 10)).filter((id) => !Number.isNaN(id))
+    : value
+      ? [parseInt(value.toString(), 10)]
+      : [];
+  const selectedId = selectedIds[0] ?? null;
+  const primary = categories.find((category) => category.id === selectedId);
 
   return (
     <div className="w-full border border-gray-200 rounded-xl bg-white overflow-hidden">
@@ -37,9 +50,11 @@ export function CategoryListSelector({
       {showHeader && (
         <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">
           <p className="text-sm text-gray-600">
-            {selectedId
-              ? categories.find(c => c.id === selectedId)?.name || placeholder
-              : placeholder
+            {multiple
+              ? selectedIds.length
+                ? `Выбрано: ${selectedIds.length}. Основной: ${primary?.name || placeholder}`
+                : placeholder
+              : primary?.name || placeholder
             }
           </p>
         </div>
@@ -51,13 +66,21 @@ export function CategoryListSelector({
         style={{ maxHeight }}
       >
         {categories.map((cat) => {
-          const isSelected = cat.id === selectedId;
+          const isSelected = selectedIds.includes(cat.id);
+          const isPrimary = multiple && cat.id === selectedId;
           const isDisabled = cat.disabled;
 
           return (
             <div
               key={cat.id}
-              onClick={() => !isDisabled && onChange(cat.id.toString())}
+              onClick={() => {
+                if (isDisabled) return;
+                if (multiple) {
+                  onChangeValues?.(toggleCategoryId(values, cat.id.toString()));
+                  return;
+                }
+                onChange?.(cat.id.toString());
+              }}
               className={`
                 px-4 py-3 border-b border-gray-100 transition-all cursor-pointer
                 ${isDisabled
@@ -92,6 +115,7 @@ export function CategoryListSelector({
                     ${isSelected ? 'font-semibold text-[#18A36C]' : ''}
                   `}>
                     {cat.name}
+                    {isPrimary ? ' · основной' : ''}
                   </span>
                 </div>
 
@@ -111,7 +135,9 @@ export function CategoryListSelector({
       {showFooter && (
         <div className="px-4 py-2 bg-gray-50 border-t border-gray-200">
           <p className="text-xs text-gray-500">
-            Можно выбрать любую категорию или подкатегорию
+            {multiple
+              ? 'Первый отмеченный раздел — основной. Остальные добавляются галочками.'
+              : 'Можно выбрать любую категорию или подкатегорию'}
           </p>
         </div>
       )}

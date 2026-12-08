@@ -1,6 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getToken } from 'next-auth/jwt';
+import { attachCategorySelection, resolveServiceCategoryIds, specialistReplacement } from '@/lib/serviceCategoryLinks';
+
+const categoryLinkInclude = {
+  categoryLinks: {
+    include: {
+      serviceCategory: {
+        select: { id: true, name: true, slug: true },
+      },
+    },
+  },
+} as const;
 
 // Middleware для проверки админа
 async function checkAdmin(request: NextRequest) {
@@ -45,6 +56,7 @@ export async function GET(
       include: {
         category: true,
         serviceCategory: true,
+        ...categoryLinkInclude,
         specialists: {
           include: {
             specialist: true,
@@ -57,11 +69,10 @@ export async function GET(
       return NextResponse.json({ error: 'Service not found' }, { status: 404 });
     }
 
-    // Transform data to match expected format
-    const transformedService = {
+    const transformedService = attachCategorySelection({
       ...service,
       specialists: service.specialists.map((ss: (typeof service.specialists)[number]) => ss.specialist),
-    };
+    });
 
     return NextResponse.json(transformedService);
   } catch (error) {
@@ -97,26 +108,22 @@ export async function PUT(
       image_url_3,
       image_url_4,
       service_category_id,
+      service_category_ids,
     } = body;
 
+    const categoryIds = resolveServiceCategoryIds({ service_category_id, service_category_ids });
+
     // Валидация обязательных полей
-    if (!title || !subtitle || !price || !service_category_id || !specialist_ids || specialist_ids.length === 0) {
+    if (!title || !subtitle || !price || categoryIds.length === 0) {
       return NextResponse.json(
-        { error: 'Название, подзаголовок, цена, категория и хотя бы один специалист обязательны' },
+        { error: 'Название, подзаголовок, цена и категория обязательны' },
         { status: 400 }
       );
     }
 
-    // Получаем первую категорию для совместимости (category_id not nullable в БД)
-    const firstCategory = await prisma.category.findFirst();
-    if (!firstCategory) {
-      return NextResponse.json(
-        { error: 'Не найдена категория по умолчанию' },
-        { status: 500 }
-      );
-    }
+    const specialistsUpdate = specialistReplacement(specialist_ids);
 
-    // Update service and replace specialists
+    // category_id не пишем: иначе findFirst подставляет «Стоматологию». Поле не nullable, Prisma не трогает его, если не передано.
     const service = await prisma.service.update({
       where: { id: serviceId },
       data: {
@@ -130,19 +137,17 @@ export async function PUT(
         image_url_2: image_url_2 || '',
         image_url_3: image_url_3 || '',
         image_url_4: image_url_4 || null,
-        category_id: firstCategory.id, // Используем первую категорию для совместимости
-        service_category_id: parseInt(service_category_id),
-        specialists: {
-          // Delete existing relations and create new ones
+        service_category_id: categoryIds[0],
+        categoryLinks: {
           deleteMany: {},
-          create: specialist_ids.map((id: string) => ({
-            specialist_id: parseInt(id),
-          })),
+          create: categoryIds.map((categoryId) => ({ service_category_id: categoryId })),
         },
+        ...(specialistsUpdate ? { specialists: specialistsUpdate } : {}),
       },
       include: {
         category: true,
         serviceCategory: true,
+        ...categoryLinkInclude,
         specialists: {
           include: {
             specialist: true,
@@ -152,10 +157,10 @@ export async function PUT(
     });
 
     // Transform data to match expected format
-    const transformedService = {
+    const transformedService = attachCategorySelection({
       ...service,
       specialists: service.specialists.map((ss: (typeof service.specialists)[number]) => ss.specialist),
-    };
+    });
 
     return NextResponse.json(transformedService);
   } catch (error) {

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth-options';
+import { diffCategoryServices, nextPrimaryCategory, parseKeywordList } from '@/lib/serviceCategoryLinks';
 
 // GET - получить одну категорию по ID
 export async function GET(
@@ -35,6 +36,11 @@ export async function GET(
           },
         },
         parent: true,
+        serviceLinks: {
+          include: {
+            service: { select: { id: true, title: true } },
+          },
+        },
       },
     });
 
@@ -45,7 +51,14 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(category);
+    const { serviceLinks, ...rest } = category;
+    return NextResponse.json({
+      ...rest,
+      linkedServices: (serviceLinks ?? [])
+        .map((link: { service: { id: number; title: string } | null }) => link.service)
+        .filter(Boolean)
+        .sort((a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title, 'ru')),
+    });
   } catch (error) {
     return NextResponse.json(
       { error: 'Failed to fetch service category' },
@@ -67,7 +80,7 @@ export async function PUT(
     }
 
     const body = await request.json();
-    const { name, slug, icon, description, parent_id, order, is_active } = body;
+    const { name, slug, icon, description, parent_id, order, is_active, specialist_keywords, service_ids } = body;
 
     const { id: idStr } = await params;
     const id = parseInt(idStr);
@@ -130,25 +143,111 @@ export async function PUT(
       );
     }
 
-    // @ts-ignore - ServiceCategory будет доступна после npx prisma generate
-    const category = await prisma.serviceCategory.update({
-      where: { id },
-      data: {
-        name: name || existing.name,
-        slug: slug || existing.slug,
-        icon: icon !== undefined ? icon : existing.icon,
-        description: description !== undefined ? description : existing.description,
-        parent_id: parent_id !== undefined ? parent_id : existing.parent_id,
-        order: order !== undefined ? order : existing.order,
-        is_active: is_active !== undefined ? is_active : existing.is_active,
-      },
-      include: {
-        children: true,
-        parent: true,
-      },
-    });
+    const desiredIds = Array.isArray(service_ids)
+      ? service_ids.map((value: unknown) => parseInt(String(value), 10)).filter((value: number) => Number.isInteger(value) && value > 0)
+      : null;
 
-    return NextResponse.json(category);
+    try {
+      const category = await prisma.$transaction(async (tx) => {
+        const updated = await tx.serviceCategory.update({
+          where: { id },
+          data: {
+            name: name || existing.name,
+            slug: slug || existing.slug,
+            icon: icon !== undefined ? icon : existing.icon,
+            description: description !== undefined ? description : existing.description,
+            parent_id: parent_id !== undefined ? parent_id : existing.parent_id,
+            order: order !== undefined ? order : existing.order,
+            is_active: is_active !== undefined ? is_active : existing.is_active,
+            specialist_keywords: specialist_keywords !== undefined
+              ? parseKeywordList(specialist_keywords)
+              : existing.specialist_keywords,
+          },
+          include: {
+            children: true,
+            parent: true,
+          },
+        });
+
+        if (desiredIds) {
+          const currentLinks = await tx.serviceCategoryLink.findMany({
+            where: { service_category_id: id },
+            select: { service_id: true },
+          });
+          const { add, remove } = diffCategoryServices(
+            currentLinks.map((link) => link.service_id),
+            desiredIds
+          );
+          const involved = [...new Set([...add, ...remove])];
+          const services = involved.length
+            ? await tx.service.findMany({
+                where: { id: { in: involved } },
+                select: {
+                  id: true,
+                  service_category_id: true,
+                  categoryLinks: { select: { service_category_id: true } },
+                },
+              })
+            : [];
+          if (services.length !== involved.length) {
+            throw new Error('UNKNOWN_SERVICE');
+          }
+          const byId = new Map(services.map((service) => [service.id, service]));
+
+          for (const serviceId of add) {
+            await tx.serviceCategoryLink.create({
+              data: { service_id: serviceId, service_category_id: id },
+            });
+            const service = byId.get(serviceId)!;
+            const primary = nextPrimaryCategory(
+              service.service_category_id,
+              id,
+              service.categoryLinks.map((link) => link.service_category_id),
+              false
+            );
+            if (primary !== service.service_category_id) {
+              await tx.service.update({
+                where: { id: serviceId },
+                data: { service_category_id: primary },
+              });
+            }
+          }
+
+          for (const serviceId of remove) {
+            await tx.serviceCategoryLink.delete({
+              where: {
+                service_id_service_category_id: {
+                  service_id: serviceId,
+                  service_category_id: id,
+                },
+              },
+            });
+            const service = byId.get(serviceId)!;
+            const primary = nextPrimaryCategory(
+              service.service_category_id,
+              id,
+              service.categoryLinks.map((link) => link.service_category_id),
+              true
+            );
+            if (primary !== service.service_category_id) {
+              await tx.service.update({
+                where: { id: serviceId },
+                data: { service_category_id: primary },
+              });
+            }
+          }
+        }
+
+        return updated;
+      });
+
+      return NextResponse.json(category);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'UNKNOWN_SERVICE') {
+        return NextResponse.json({ error: 'Услуга не найдена' }, { status: 400 });
+      }
+      throw error;
+    }
   } catch (error) {
     return NextResponse.json(
       { error: 'Failed to update service category' },
