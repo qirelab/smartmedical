@@ -56,8 +56,8 @@ export async function GET(
       ...rest,
       linkedServices: (serviceLinks ?? [])
         .map((link: { service: { id: number; title: string } | null }) => link.service)
-        .filter(Boolean)
-        .sort((a: { title: string }, b: { title: string }) => a.title.localeCompare(b.title, 'ru')),
+        .filter((service): service is { id: number; title: string } => service != null)
+        .sort((a, b) => a.title.localeCompare(b.title, 'ru')),
     });
   } catch (error) {
     return NextResponse.json(
